@@ -1,147 +1,106 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
-using System.Linq;
-using System.Text;
-using System.Windows.Forms;
+// Copyright (c) 2026 LanDen Labs - Dennis Lang
 
-namespace WebCleanerNS
+using WebCleanerNS.Core;
+
+namespace WebCleanerNS;
+
+/// <summary>
+/// FTP configuration. Works on a copy of the profiles, so that Cancel leaves them alone.
+///
+/// Author: Dennis Lang - 2011
+/// https://landenlabs.com/
+/// </summary>
+internal sealed partial class FtpDlg : Form
 {
-    /// <summary>
-    /// FTP configuration.
-    /// 
-    /// Author: Dennis Lang - 2011
-    /// https://landenlabs.com/
-    /// </summary>
-    public partial class FtpDlg : Form
+    private readonly List<FtpProfile> _profiles;
+
+    public FtpDlg(IEnumerable<FtpProfile> profiles, string selectedName)
     {
-        public FtpDlg()
+        InitializeComponent();
+        titleBg.Parent = title;     // the white text over the dark one makes a shadow
+        titleBg.Location = new Point(2, 2);
+        Text = $"FTP Cfg {Program.NameAndVersion}";
+        // In the order of FtpSecurity
+        securityCombo.Items.AddRange(["FTPS (recommended)", "FTPS - implicit TLS", "FTP - not encrypted"]);
+        securityCombo.SelectedIndex = 0;
+
+        _profiles = [.. profiles];
+        FillCombo(selectedName);
+    }
+
+    public IReadOnlyList<FtpProfile> Profiles => _profiles;
+
+    /// <summary>The accepted profile.</summary>
+    public FtpProfile? Selected { get; private set; }
+
+    private void FillCombo(string selectedName)
+    {
+        ftpCombo.Items.Clear();
+        foreach (FtpProfile profile in _profiles)
+            ftpCombo.Items.Add(profile.Name);
+        if (_profiles.Count != 0)
+            ftpCombo.SelectedIndex = Math.Max(0, _profiles.FindIndex(profile => profile.Name == selectedName));
+    }
+
+    private void ftpCombo_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        FtpProfile profile = _profiles[ftpCombo.SelectedIndex];
+        nameTx.Text = profile.Name;
+        serverTx.Text = profile.Server;
+        userTx.Text = profile.User;
+        passwordTx.Text = profile.Password;
+        directoryTx.Text = profile.Directory;
+        securityCombo.SelectedIndex = (int)profile.Security;
+    }
+
+    /// <summary>Add the entered profile, or replace the one with the same name.</summary>
+    private FtpProfile? AddProfile()
+    {
+        string server = serverTx.Text.Trim();
+        if (server.Length == 0)
         {
-            InitializeComponent();
-            this.titleBg.Parent = this.title;
-            this.titleBg.Location = new Point(2, 2);
-            this.Text = "FTP Cfg " + MainForm.ProductNameAndVersion();
+            MessageBox.Show(this, "Enter the name or address of the FTP server.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            serverTx.Focus();
+            return null;
         }
 
-        public class FtpCfg
+        string name = nameTx.Text.Trim() is { Length: > 0 } text ? text : server;
+        int index = _profiles.FindIndex(profile => profile.Name == name);
+        FtpProfile entered = new()
         {
-            public string nameId;
-            public string server;
-            public string user;
-            public string password;
-            public string directory;
-
-            public string[]  ToArray()
-            {
-                return new string[] { nameId, server, user, password, directory};
-            }
-
+            Name = name,
+            Server = server,
+            User = userTx.Text.Trim(),
+            Password = passwordTx.Text,
+            Directory = directoryTx.Text.Trim(),
+            Security = (FtpSecurity)securityCombo.SelectedIndex,
+            // The accepted certificate belongs to the server.
+            TrustedCertificate = index >= 0 && _profiles[index].Server == server ? _profiles[index].TrustedCertificate : "",
         };
+        if (index >= 0)
+            _profiles[index] = entered;
+        else
+            _profiles.Insert(0, entered);
+        FillCombo(name);
+        return entered;
+    }
 
-        List<FtpCfg> cfgList = new List<FtpCfg>();
+    private void addBtn_Click(object? sender, EventArgs e) => AddProfile();
 
-        public List<FtpCfg> ConfigurationList
-        {
-            set { this.cfgList = value; UpdateCombo(); }
-            get { return this.cfgList; }
-        }
+    private void delBtn_Click(object? sender, EventArgs e)
+    {
+        if (ftpCombo.SelectedIndex < 0)
+            return;
+        _profiles.RemoveAt(ftpCombo.SelectedIndex);
+        if (_profiles.Count == 0)
+            nameTx.Text = serverTx.Text = userTx.Text = passwordTx.Text = directoryTx.Text = "";
+        FillCombo("");
+    }
 
-        private void UpdateCombo()
-        {
-            this.ftpCombo.Items.Clear();
-            foreach (FtpCfg ftpCfg in this.cfgList)
-            {
-                if (!this.ftpCombo.Items.Contains(ftpCfg.nameId))
-                    this.ftpCombo.Items.Add(ftpCfg.nameId);
-            }
-            if (this.ftpCombo.Items.Count != 0)
-                this.ftpCombo.SelectedIndex = 0;
-        }
-
-        public string NameId
-        {
-            set { this.nameTx.Text = value; this.ftpCombo.Text = value; }
-            get { return this.nameTx.Text; }
-        }
-        public string Server
-        {
-            set { this.serverTx.Text = value; }
-            get { return this.serverTx.Text; }
-        }
-        public string User
-        {
-            set { this.userTx.Text = value; }
-            get { return this.userTx.Text; }
-        }
-        public string Password
-        {
-            set { this.passwordTx.Text = value; }
-            get { return this.passwordTx.Text; }
-        }
-        public string Directory
-        {
-            set { this.directoryTx.Text = value; }
-            get { return this.directoryTx.Text; }
-        }
-
-        public FtpCfg Cfg
-        {
-            set
-            {
-                NameId = value.nameId;
-                Server = value.server;
-                User = value.user;
-                Password = value.password;
-                Directory = value.directory;
-            }
-
-            get
-            {
-                return new FtpCfg() { nameId = NameId, server = Server, user = User, password = Password };
-            }
-        }
-
-        public FtpCfg CfgFor(string nameId)
-        {
-            ftpCombo.SelectedIndex = ftpCombo.FindString(nameId);
-            return Cfg;
-        }
-
-        private void ftpCombo_SelectedIndexChanged(object sender, EventArgs e)
-        {
-             FtpCfg ftpCfg = cfgList.Find(delegate(FtpCfg fc) { return fc.nameId == ftpCombo.Text; });
-             if (ftpCfg != null)
-             {
-                 Cfg = ftpCfg;
-             }
-        }
-
-        private void addBtn_Click(object sender, EventArgs e)
-        {
-            FtpCfg ftpCfg = Cfg;
-            FtpCfg oldCfg = cfgList.Find(delegate(FtpCfg fc) { return fc.nameId == ftpCfg.nameId; });
-            if (oldCfg != null)
-                cfgList.Remove(oldCfg);
-            cfgList.Insert(0, ftpCfg);
-            UpdateCombo();
-        }
-
-        private void delBtn_Click(object sender, EventArgs e)
-        {
-            FtpCfg oldCfg = cfgList.Find(delegate(FtpCfg fc) { return fc.nameId == ftpCombo.Text; });
-            if (oldCfg != null)
-            {
-                cfgList.Remove(oldCfg);
-                UpdateCombo();
-            }
-        }
-
-        private void acceptBtn_Click(object sender, EventArgs e)
-        {
-            addBtn_Click(sender, e);   
-        }
-       
+    private void acceptBtn_Click(object? sender, EventArgs e)
+    {
+        Selected = AddProfile();
+        if (Selected is null)
+            DialogResult = DialogResult.None;       // keep the dialog open
     }
 }

@@ -1,4 +1,5 @@
 @echo off
+:: Copyright (c) 2026 LanDen Labs - Dennis Lang
 setlocal EnableExtensions
 ::
 :: clean-dir.bat  -  show or clean build output in this project directory

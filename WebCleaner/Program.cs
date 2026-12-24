@@ -1,27 +1,22 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Windows.Forms;
+// Copyright (c) 2026 LanDen Labs - Dennis Lang
 
-namespace WebCleanerNS
+namespace WebCleanerNS;
+
+/// <summary>
+/// Main program for WebCleaner
+///
+/// Author: Dennis Lang - 2011
+/// https://landenlabs.com/
+/// </summary>
+internal static class Program
 {
-    /// <summary>
-    /// Main program for WebCleaner
-    /// 
-    /// Author: Dennis Lang - 2011
-    /// https://landenlabs.com/
-    /// </summary>
-    static class Program
+    /// <summary>"WebCleaner v2.0.0"</summary>
+    public static string NameAndVersion => $"{Application.ProductName} v{Application.ProductVersion.Split('+')[0]}";
+
+    [STAThread]
+    private static void Main()
     {
-        /// <summary>
-        /// The main entry point for the application.
-        /// </summary>
-        [STAThread]
-        static void Main()
-        {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
-        }
+        ApplicationConfiguration.Initialize();
+        Application.Run(new MainForm());
     }
 }

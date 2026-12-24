@@ -1,290 +1,84 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-using System.Windows.Forms;
+// Copyright (c) 2026 LanDen Labs - Dennis Lang
+
+using System.Collections;
 using System.Globalization;
 
-namespace WebCleanerNS
+namespace WebCleanerNS;
+
+/// <summary>
+/// Sorts a ListView by the clicked column, then by the one clicked before.
+/// Numbers and dates are recognized by their text; everything else is compared without regard to case.
+/// </summary>
+public sealed class ListViewColumnSorter : IComparer
 {
-    /// <summary>
-    /// ListView column sorter (uses  ordinal ignore case compare) for alpha comparison.
-    ///     * Can sort alpha, numeric or dates.
-    ///     
-    /// Sort modes:
-    ///     eAuto - try and detect Numeric, verses date, verses alpha strings.
-    ///     eAlpha - compare using ordianal case insensitive compare
-    ///     eNumeric - strip out commas, and ignore trailing non-numeric text. Compare numeric value.
-    ///     eDateTime - convert to DateTime and compare
-    ///     eTagDateTime - cast subitem's tag value to a DataTime object and compare.
-    ///     
-    /// Author: Dennis Lang - 2011
-    /// https://landenlabs.com/
-    /// </summary>
-    public class ListViewColumnSorter : System.Collections.IComparer
+    // Indexes in the image list of the headers
+    private const int UpImage = 0, DownImage = 1, Up2Image = 2, Down2Image = 3, NoImage = 4;
+
+    private int _column1 = -1;
+    private int _column2 = -1;
+    private SortOrder _order1 = SortOrder.Ascending;
+    private SortOrder _order2 = SortOrder.Ascending;
+
+    /// <summary>Sort by a column, or reverse the order when the list is already sorted by it.</summary>
+    public void SortBy(ListView listView, int column)
     {
-        /// <summary>
-        /// Specifies the column to be sorted
-        /// </summary>
-        private int columnToSort1;
-        private int columnToSort2;
-
-        /// <summary>
-        /// Specifies the order in which to sort (i.e. 'Ascending').
-        /// </summary>
-        private SortOrder orderOfSort1;
-        private SortOrder orderOfSort2;
-
-        public enum SortDataType { eAuto, eAlpha, eNumeric, eDateTime, eTagUlong, eTagDateTime };
-        private SortDataType sortDataType;
-
-        // Debug diagnostic 
-        public ulong callCount;
-
-        /// <summary>
-        /// Class constructor.  Initializes various elements
-        /// </summary>
-        public ListViewColumnSorter(SortDataType inSortDataType)
+        if (column == _column1)
         {
-            this.sortDataType = inSortDataType;
-
-            // Initialize the column to '0'
-            this.columnToSort1 = 0;
-            this.columnToSort2 = 0;
-
-            // Initialize the sort order to 'none'
-            this.orderOfSort1 = SortOrder.None;
-            this.orderOfSort2 = SortOrder.None;
+            _order1 = _order1 == SortOrder.Ascending ? SortOrder.Descending : SortOrder.Ascending;
+        }
+        else
+        {
+            (_column2, _order2) = (_column1, _order1);
+            (_column1, _order1) = (column, SortOrder.Ascending);
         }
 
-        public SortDataType SortType
+        foreach (ColumnHeader header in listView.Columns)
         {
-            get { return this.sortDataType; }
-            set { this.sortDataType = value; }
+            header.ImageIndex =
+                header.Index == _column1 ? (_order1 == SortOrder.Ascending ? UpImage : DownImage)
+                : header.Index == _column2 ? (_order2 == SortOrder.Ascending ? Up2Image : Down2Image)
+                : NoImage;
         }
 
-        private bool IsNumber(ref string str)
-        {
-            if (str.Length == 0)
-                return false;
+        // Assigning the sorter sorts once. It is removed again: with a sorter each added item would be sorted in.
+        listView.ListViewItemSorter = this;
+        listView.ListViewItemSorter = null;
+    }
 
-            bool num = false;
-            int dots = 0;
-            for (int i = 0; i < str.Length; i++)
-            {
-                char c = str[i];
+    public int Compare(object? x, object? y)
+    {
+        ListViewItem itemX = (ListViewItem)x!, itemY = (ListViewItem)y!;
+        int result = Compare(itemX, itemY, _column1, _order1);
+        return result != 0 || _column2 < 0 ? result : Compare(itemX, itemY, _column2, _order2);
+    }
 
-                if (c == '.')       // only remove 1st dot
-                {
-                    if (dots++ > 0)
-                        str = str.Remove(i);
-                }
-                else if (c == ',')  // remove all commas
-                {
-                    str = str.Remove(i, 1);
-                }
-                else if (char.IsNumber(c) == false && c != '-' && c != ' ')
-                {
-                    if (num)
-                        str = str.Remove(i);   // remove to end-of-string
-                    return num;
-                }
+    private static int Compare(ListViewItem x, ListViewItem y, int column, SortOrder order)
+    {
+        int result = CompareText(Text(x), Text(y));
+        return order == SortOrder.Descending ? -result : result;
 
-                num |= (c != ' ');
-            }
-            return true;
-        }
+        string Text(ListViewItem item) => column < item.SubItems.Count ? item.SubItems[column].Text : "";
+    }
 
-        private int NumCompare(string strX, string strY)
-        {
-            if (IsNumber(ref strX) && IsNumber(ref strY))
-            {
-                double numX = strX.Length == 0 ? 0 : double.Parse(strX);
-                double numY = strY.Length == 0 ? 0 : double.Parse(strY);
-                return numX == numY ? 0 : (numX < numY ? -1 : 1);
-            }
-            return String.Compare(strX, strY, StringComparison.OrdinalIgnoreCase);
-        }
+    /// <summary>Order: empty, numbers, dates, text. A fixed order of kinds keeps the comparison consistent for mixed columns.</summary>
+    public static int CompareText(string x, string y)
+    {
+        (int kindX, double valueX) = Classify(x);
+        (int kindY, double valueY) = Classify(y);
+        if (kindX != kindY)
+            return kindX.CompareTo(kindY);
+        return kindX is 1 or 2 ? valueX.CompareTo(valueY) : string.Compare(x, y, StringComparison.OrdinalIgnoreCase);
+    }
 
-        private int DateTimeCompare(string strX, string strY)
-        {
-            DateTime dtX, dtY;
-            int result = 0;
-
-            if (DateTime.TryParse(strX, out dtX) &&
-                DateTime.TryParse(strY, out dtY))
-            {
-                result = (int)dtX.Subtract(dtY).TotalSeconds;
-            }
-
-            // 2nd try
-            else if (
-                DateTime.TryParseExact(strX, "G", CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dtX) &&
-                DateTime.TryParseExact(strX, "G", CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dtY))
-            {
-                result = (int)dtX.Subtract(dtY).TotalSeconds;
-            }
-
-
-            return result;
-        }
-
-
-        /// <summary>
-        /// This method is inherited from the IComparer interface.  
-        /// It compares the two objects passed using a case insensitive comparison.
-        /// </summary>
-        /// <param name="x">First object to be compared</param>
-        /// <param name="y">Second object to be compared</param>
-        /// <returns>The result of the comparison. "0" if equal, 
-        /// negative if 'x' is less than 'y' and positive if 'x' 
-        /// is greater than 'y'</returns>
-        public int Compare(object x, object y)
-        {
-            callCount++;
-
-            ListViewItem listviewX = (ListViewItem)x;
-            ListViewItem listviewY = (ListViewItem)y;
-
-            int compareResult = Compare(this.columnToSort1, this.orderOfSort1, listviewX, listviewY);
-            if (compareResult == 0 && this.columnToSort2 != this.columnToSort1)
-                compareResult = Compare(this.columnToSort2, this.orderOfSort2, listviewX, listviewY);
-
-            return compareResult;
-        }
-
-        private int Compare(int column, SortOrder orderOfSort, ListViewItem listviewX, ListViewItem listviewY)
-        {
-            int compareResult = 0;
-            if (column >= listviewX.SubItems.Count ||
-                column >= listviewY.SubItems.Count)
-                return listviewX.SubItems.Count - listviewY.SubItems.Count;
-
-            // Cast the objects to be compared to ListViewItem objects
-            string strX = listviewX.SubItems[column].Text;
-            string strY = listviewY.SubItems[column].Text;
-
-            if (this.sortDataType == SortDataType.eAuto)
-            {
-                DateTime dtX, dtY;
-
-                if (DateTime.TryParse(strX, out dtX) && DateTime.TryParse(strY, out dtY))
-                {
-                    // Date
-                    compareResult = (int)dtX.Subtract(dtY).TotalSeconds;
-                }
-                else
-                {
-                    // String
-                    compareResult = String.Compare(strX, strY, StringComparison.OrdinalIgnoreCase);
-                    if (IsNumber(ref strX) && IsNumber(ref strY))
-                    {
-                        // Number
-                        try
-                        {
-                            double numX = double.Parse(strX);
-                            double numY = double.Parse(strY);
-                            compareResult = (numX == numY) ? 0 : ((numX < numY) ? -1 : 1);
-                        }
-                        catch { }
-                    }
-                }
-            }
-
-            switch (this.sortDataType)
-            {
-                case SortDataType.eAlpha:
-                    // Compare the two items
-                    compareResult = String.Compare(strX, strY, StringComparison.OrdinalIgnoreCase);
-                    break;
-                case SortDataType.eNumeric:
-                    compareResult = NumCompare(strX, strY);
-                    break;
-                case SortDataType.eDateTime:
-                    compareResult = DateTimeCompare(strX, strY);
-                    break;
-                case SortDataType.eTagDateTime:
-                    DateTime xDt = (DateTime)listviewX.SubItems[column].Tag;
-                    DateTime yDt = (DateTime)listviewY.SubItems[column].Tag;
-                    compareResult = xDt.CompareTo(yDt);
-                    break;
-                case SortDataType.eTagUlong:
-                    ulong xNum = (ulong)listviewX.SubItems[column].Tag;
-                    ulong yNum = (ulong)listviewY.SubItems[column].Tag;
-                    compareResult = (xNum == yNum) ? 0 : ((xNum < yNum) ? -1 : 1);
-                    break;
-            }
-
-            // Calculate correct return value based on object comparison
-            if (orderOfSort == SortOrder.Ascending)
-            {
-                // Ascending sort is selected, return normal result of compare operation
-                return compareResult;
-            }
-            else if (orderOfSort == SortOrder.Descending)
-            {
-                // Descending sort is selected, return negative result of compare operation
-                return (-compareResult);
-            }
-            else
-            {
-                // Return '0' to indicate they are equal
-                return 0;
-            }
-        }
-
-        /// <summary>
-        /// Gets or sets the number of the column to which to apply the sorting operation (Defaults to '0').
-        /// </summary>
-        public int SortColumn1
-        {
-            set
-            {
-                this.columnToSort1 = value;
-                // this.columnToSort2 = value;  // assume single sort, set both the same
-            }
-            get
-            {
-                return this.columnToSort1;
-            }
-        }
-
-        public int SortColumn2
-        {
-            set
-            {
-                this.columnToSort2 = value;
-            }
-            get
-            {
-                return this.columnToSort2;
-            }
-        }
-
-        /// <summary>
-        /// Gets or sets the order of sorting to apply (for example, 'Ascending' or 'Descending').
-        /// </summary>
-        public SortOrder Order1
-        {
-            set
-            {
-                this.orderOfSort1 = value;
-            }
-            get
-            {
-                return this.orderOfSort1;
-            }
-        }
-
-        public SortOrder Order2
-        {
-            set
-            {
-                this.orderOfSort2 = value;
-            }
-            get
-            {
-                return this.orderOfSort2;
-            }
-        }
+    private static (int Kind, double Value) Classify(string text)
+    {
+        if (text.Length == 0)
+            return (0, 0);
+        if (!char.IsAsciiDigit(text[0]) && text[0] != '-')
+            return (3, 0);
+        if (double.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out double number))
+            return (1, number);
+        return DateTime.TryParseExact(text, Format.DatePattern, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date)
+            ? (2, date.Ticks) : (3, 0);
     }
 }
